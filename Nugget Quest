@@ -1,0 +1,267 @@
+import pygame
+import sys
+
+pygame.init()
+
+# Screen setup
+WIDTH, HEIGHT = 640, 480
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("Nugget Quest: Movement & Combat Demo")
+clock = pygame.time.Clock()
+
+# Colors
+BG_COLOR = (40, 40, 40)
+NUGGET_COLOR = (222, 161, 62)
+DAMAGE_COLOR = (255, 50, 50)
+ENEMY_COLOR = (180, 50, 50)
+PARKOUR_ENEMY_COLOR = (100, 180, 50)
+SAUCE_COLOR = (255, 100, 0)
+
+# Fonts
+font = pygame.font.SysFont("Arial", 16)
+
+# Constants
+GRAVITY = 0.6
+
+# Platforms
+platforms = [
+    pygame.Rect(0, HEIGHT - 40, WIDTH, 40),
+    pygame.Rect(150, HEIGHT - 120, 120, 20),
+    pygame.Rect(350, HEIGHT - 180, 150, 20),
+    pygame.Rect(550, HEIGHT - 250, 70, 20),
+]
+
+class DamageIcon:
+    def __init__(self, damage, pos):
+        self.damage = damage
+        self.pos = list(pos)
+        self.timer = 30  # frames to live
+
+    def update(self):
+        self.pos[1] -= 1  # float up
+        self.timer -= 1
+
+    def draw(self, surface):
+        dmg_text = font.render(str(self.damage), True, DAMAGE_COLOR)
+        surface.blit(dmg_text, self.pos)
+
+class SauceBlast:
+    def __init__(self, x, y, direction):
+        self.rect = pygame.Rect(x, y, 10, 6)
+        self.speed = 10 * direction
+        self.direction = direction
+        self.active = True
+        self.damage = 25
+
+    def update(self):
+        self.rect.x += self.speed
+        if self.rect.right < 0 or self.rect.left > WIDTH:
+            self.active = False
+
+    def draw(self, surface):
+        pygame.draw.rect(surface, SAUCE_COLOR, self.rect)
+
+class Nugget:
+    def __init__(self):
+        self.rect = pygame.Rect(50, HEIGHT - 80, 30, 30)
+        self.color = NUGGET_COLOR
+        self.vel_x = 0
+        self.vel_y = 0
+        self.speed = 5
+        self.jump_strength = -12
+        self.on_ground = False
+        self.facing_right = True
+        self.attacking = False
+        self.attack_cooldown = 0
+        self.roll_cooldown = 0
+        self.rolling = False
+        self.roll_speed = 8
+        self.roll_time = 15
+        self.roll_timer = 0
+        self.damage_icons = []
+        self.sauces = []
+
+    def move(self, keys):
+        if self.rolling:
+            # Rolling move, ignore inputs
+            direction = 1 if self.facing_right else -1
+            self.vel_x = direction * self.roll_speed
+            self.roll_timer -= 1
+            if self.roll_timer <= 0:
+                self.rolling = False
+                self.roll_cooldown = 30  # cooldown after roll
+        else:
+            self.vel_x = 0
+            if keys[pygame.K_LEFT]:
+                self.vel_x = -self.speed
+                self.facing_right = False
+            if keys[pygame.K_RIGHT]:
+                self.vel_x = self.speed
+                self.facing_right = True
+
+            if keys[pygame.K_SPACE] and self.on_ground:
+                self.vel_y = self.jump_strength
+                self.on_ground = False
+
+        # Apply gravity
+        self.vel_y += GRAVITY
+        self.rect.x += self.vel_x
+        self.collide_horizontal()
+        self.rect.y += self.vel_y
+        self.collide_vertical()
+
+    def collide_horizontal(self):
+        for plat in platforms:
+            if self.rect.colliderect(plat):
+                if self.vel_x > 0:
+                    self.rect.right = plat.left
+                elif self.vel_x < 0:
+                    self.rect.left = plat.right
+
+    def collide_vertical(self):
+        self.on_ground = False
+        for plat in platforms:
+            if self.rect.colliderect(plat):
+                if self.vel_y > 0:
+                    self.rect.bottom = plat.top
+                    self.vel_y = 0
+                    self.on_ground = True
+                elif self.vel_y < 0:
+                    self.rect.top = plat.bottom
+                    self.vel_y = 0
+
+    def attack_jab(self):
+        if self.attack_cooldown == 0 and not self.rolling:
+            self.attacking = True
+            self.attack_cooldown = 20  # cooldown frames
+
+    def attack_sauce(self):
+        if self.attack_cooldown == 0 and not self.rolling:
+            # Create sauce projectile
+            x = self.rect.right if self.facing_right else self.rect.left - 10
+            y = self.rect.y + 10
+            direction = 1 if self.facing_right else -1
+            self.sauces.append(SauceBlast(x, y, direction))
+            self.attack_cooldown = 30
+
+    def roll(self):
+        if self.roll_cooldown == 0 and not self.rolling and self.on_ground:
+            self.rolling = True
+            self.roll_timer = self.roll_time
+
+    def update(self):
+        if self.attack_cooldown > 0:
+            self.attack_cooldown -= 1
+        if self.roll_cooldown > 0 and not self.rolling:
+            self.roll_cooldown -= 1
+        if self.attack_cooldown == 0:
+            self.attacking = False
+
+        for icon in self.damage_icons[:]:
+            icon.update()
+            if icon.timer <= 0:
+                self.damage_icons.remove(icon)
+
+        for sauce in self.sauces[:]:
+            sauce.update()
+            if not sauce.active:
+                self.sauces.remove(sauce)
+
+    def draw(self, surface):
+        # Body
+        pygame.draw.rect(surface, self.color, self.rect)
+
+        # Arms (show roll by lowering arms)
+        arm_width = 6
+        arm_height = 12
+        arm_y = self.rect.y + (12 if not self.rolling else 18)
+        if self.facing_right:
+            pygame.draw.rect(surface, (180, 130, 40), (self.rect.right, arm_y, arm_width, arm_height))
+        else:
+            pygame.draw.rect(surface, (180, 130, 40), (self.rect.left - arm_width, arm_y, arm_width, arm_height))
+
+        # Attack jab visual
+        if self.attacking:
+            punch_rect = pygame.Rect(0, 0, 12, 12)
+            if self.facing_right:
+                punch_rect.topleft = (self.rect.right, self.rect.y + 10)
+            else:
+                punch_rect.topright = (self.rect.left, self.rect.y + 10)
+            pygame.draw.rect(surface, (255, 150, 0), punch_rect)
+
+        # Draw sauces
+        for sauce in self.sauces:
+            sauce.draw(surface)
+
+        # Draw damage icons
+        for icon in self.damage_icons:
+            icon.draw(surface)
+
+class Enemy:
+    def __init__(self, x, y, patrol_area=None, parkour=False):
+        self.rect = pygame.Rect(x, y, 30, 40)
+        self.color = PARKOUR_ENEMY_COLOR if parkour else ENEMY_COLOR
+        self.health = 100
+        self.speed = 2 if not parkour else 3
+        self.direction = 1
+        self.patrol_area = patrol_area  # tuple (left_bound, right_bound)
+        self.parkour = parkour
+        self.vel_y = 0
+        self.on_ground = False
+        self.jump_strength = -10
+        self.gravity = GRAVITY
+        self.jump_cooldown = 0
+
+    def move(self):
+        self.rect.x += self.speed * self.direction
+        if self.patrol_area:
+            if self.rect.left < self.patrol_area[0]:
+                self.rect.left = self.patrol_area[0]
+                self.direction *= -1
+            elif self.rect.right > self.patrol_area[1]:
+                self.rect.right = self.patrol_area[1]
+                self.direction *= -1
+
+        # Parkour enemy jumps randomly on cooldown
+        if self.parkour:
+            if self.jump_cooldown == 0 and self.on_ground:
+                import random
+                if random.random() < 0.01:  # small chance to jump each frame
+                    self.vel_y = self.jump_strength
+                    self.on_ground = False
+                    self.jump_cooldown = 60  # frames cooldown
+
+            self.vel_y += self.gravity
+            self.rect.y += self.vel_y
+            self.collide_vertical()
+
+            if self.jump_cooldown > 0:
+                self.jump_cooldown -= 1
+
+    def collide_vertical(self):
+        self.on_ground = False
+        for plat in platforms:
+            if self.rect.colliderect(plat):
+                if self.vel_y > 0:
+                    self.rect.bottom = plat.top
+                    self.vel_y = 0
+                    self.on_ground = True
+                elif self.vel_y < 0:
+                    self.rect.top = plat.bottom
+                    self.vel_y = 0
+
+    def draw(self, surface):
+        pygame.draw.rect(surface, self.color, self.rect)
+
+    def take_damage(self, amount):
+        self.health -= amount
+
+nugget = Nugget()
+enemies = [
+    Enemy(300, HEIGHT - 80, patrol_area=(250, 400), parkour=False),  # regular enemy
+    Enemy(500, HEIGHT - 290, patrol_area=(500, 600), parkour=True),  # parkour enemy on platform
+]
+
+def check_melee_attack():
+    if nugget.attacking:
+        punch_rect = pygame.Rect(0,
